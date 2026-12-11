@@ -1,0 +1,42 @@
+name: Build iOS IPA
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - name: Skip symbol processing
+        working-directory: YamanKinan_IOS
+        run: |
+          printf '#!/bin/sh\nexit 0\n' > process_symbols.sh
+          printf '#!/bin/sh\nexit 0\n' > process_symbols_il2cpp.sh
+          chmod +x process_symbols.sh process_symbols_il2cpp.sh usymtool usymtoolarm64 || true
+      - name: Disable symbol processing build phases
+        working-directory: YamanKinan_IOS
+        run: |
+          python3 - <<'EOF'
+          import re
+          p = 'Unity-iPhone.xcodeproj/project.pbxproj'
+          s = open(p, encoding='utf-8').read()
+          def fix(m):
+              return re.sub(r'shellScript = ".*?";', 'shellScript = "exit 0";', m.group(0), flags=re.S)
+          s, n = re.subn(r'[0-9A-F]{24} /\* [^*]*Process symbols[^*]*\*/ = \{.*?\n\t\t\};', fix, s, flags=re.S)
+          print('patched phases:', n)
+          open(p, 'w', encoding='utf-8').write(s)
+          EOF
+      - name: Build unsigned app
+        working-directory: YamanKinan_IOS
+        run: |
+          xcodebuild -project Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Package IPA
+        working-directory: YamanKinan_IOS
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/*.app Payload/
+          zip -r YamanKinanGames.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YamanKinanGames-ipa
+          path: YamanKinan_IOS/YamanKinanGames.ipa
